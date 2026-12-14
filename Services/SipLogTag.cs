@@ -13,5 +13,11 @@ public enum SipLogTag
     Settings,
     Toast,
     Diagnostics,
-    Wire
+    Wire,
+    Window,
+    Watchdog,
+    Hang,
+    Crash,
+    Audio,
+    Api
 }

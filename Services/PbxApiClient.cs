@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -35,12 +36,18 @@ public sealed class PbxApiClient : IDisposable
 
     public async Task<JsonDocument> GetJsonAsync(string path, CancellationToken cancellationToken = default)
     {
-        using var response = await _httpClient.GetAsync(ResolveUrl(path), cancellationToken);
+        using var response = await SendLoggedAsync(
+            () => _httpClient.GetAsync(ResolveUrl(path), cancellationToken),
+            "GET",
+            path,
+            cancellationToken);
         var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException(ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).");
+            var error = ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).";
+            App.SipLog.Warn(SipLogTag.Api, "ApiRequestFailure", error);
+            throw new HttpRequestException(error);
         }
 
         return JsonDocument.Parse(string.IsNullOrWhiteSpace(responseText) ? "{}" : responseText);
@@ -72,12 +79,18 @@ public sealed class PbxApiClient : IDisposable
         CancellationToken cancellationToken = default)
     {
         var url = BuildUrl(path, query);
-        using var response = await _httpClient.GetAsync(url, cancellationToken);
+        using var response = await SendLoggedAsync(
+            () => _httpClient.GetAsync(url, cancellationToken),
+            "GET",
+            path,
+            cancellationToken);
         var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException(ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).");
+            var error = ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).";
+            App.SipLog.Warn(SipLogTag.Api, "ApiRequestFailure", error);
+            throw new HttpRequestException(error);
         }
 
         using var document = JsonDocument.Parse(string.IsNullOrWhiteSpace(responseText) ? "{}" : responseText);
@@ -96,11 +109,17 @@ public sealed class PbxApiClient : IDisposable
     public async Task<JsonDocument> PostJsonDocumentAsync(string path, string jsonBody, CancellationToken cancellationToken = default)
     {
         using var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
-        using var response = await _httpClient.PostAsync(ResolveUrl(path), content, cancellationToken);
+        using var response = await SendLoggedAsync(
+            () => _httpClient.PostAsync(ResolveUrl(path), content, cancellationToken),
+            "POST",
+            path,
+            cancellationToken);
         var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException(ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).");
+            var error = ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).";
+            App.SipLog.Warn(SipLogTag.Api, "ApiRequestFailure", error);
+            throw new HttpRequestException(error);
         }
 
         if (string.IsNullOrWhiteSpace(responseText))
@@ -127,14 +146,54 @@ public sealed class PbxApiClient : IDisposable
         {
             Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
         };
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var response = await SendLoggedAsync(
+            () => _httpClient.SendAsync(request, cancellationToken),
+            "PATCH",
+            path,
+            cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
     public async Task DeleteAsync(string path, CancellationToken cancellationToken = default)
     {
-        using var response = await _httpClient.DeleteAsync(ResolveUrl(path), cancellationToken);
+        using var response = await SendLoggedAsync(
+            () => _httpClient.DeleteAsync(ResolveUrl(path), cancellationToken),
+            "DELETE",
+            path,
+            cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> SendLoggedAsync(
+        Func<Task<HttpResponseMessage>> send,
+        string method,
+        string path,
+        CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.StartNew();
+        try
+        {
+            return await send();
+        }
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            App.SipLog.Error(
+                SipLogTag.Api,
+                "ApiTimeout",
+                ex,
+                $"{method} {ResolveUrl(path)} timed out. DurationMs={started.Elapsed.TotalMilliseconds:F0} HttpStatus=none");
+            throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            var httpStatus = ex.StatusCode is { } status ? ((int)status).ToString() : "none";
+            App.SipLog.Error(
+                SipLogTag.Api,
+                "ApiRequestFailure",
+                ex,
+                $"{method} {ResolveUrl(path)} failed. DurationMs={started.Elapsed.TotalMilliseconds:F0} HttpStatus={httpStatus}");
+            throw;
+        }
     }
 
     private string ResolveUrl(string path) =>
@@ -158,7 +217,9 @@ public sealed class PbxApiClient : IDisposable
         var responseText = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException(ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).");
+            var error = ParseErrorMessage(responseText) ?? $"Request failed ({(int)response.StatusCode}).";
+            App.SipLog.Warn(SipLogTag.Api, "ApiRequestFailure", error);
+            throw new HttpRequestException(error);
         }
 
         if (!string.IsNullOrWhiteSpace(responseText))

@@ -25,17 +25,36 @@ public partial class App : Application
     private EventWaitHandle? _watchdogHeartbeatEvent;
     private EventWaitHandle? _watchdogStoppingEvent;
     private bool _isExiting;
+    private bool _uiFrozen;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         var basePath = AppContext.BaseDirectory;
-        Configuration = new ConfigurationBuilder()
-            .SetBasePath(basePath)
-            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
-            .Build();
+        try
+        {
+            Configuration = new ConfigurationBuilder()
+                .SetBasePath(basePath)
+                .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
+                .Build();
+        }
+        catch (Exception ex)
+        {
+            TryWriteBootstrapLog("ApplicationStartupError", ex);
+            throw;
+        }
 
-        var userSettings = new UserSettingsService(Configuration);
-        userSettings.ApplySavedStartupRegistration();
+        UserSettingsService userSettings;
+        try
+        {
+            userSettings = new UserSettingsService(Configuration);
+            userSettings.ApplySavedStartupRegistration();
+        }
+        catch (Exception ex)
+        {
+            TryWriteBootstrapLog("ApplicationStartupError", ex);
+            throw;
+        }
+
         var sipLog = new SipLogService(userSettings);
         UserSettings = userSettings;
         SipLog = sipLog;
@@ -90,7 +109,9 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        SipLog?.Info(SipLogTag.Startup, "ApplicationClosed", "Application closed / exited.");
         SignalWatchdogStopping();
+        SipLog?.Info(SipLogTag.Watchdog, "WatchdogStop", "Watchdog stop signaled.");
         StopWatchdogHeartbeat();
         WaitForWatchdogExit();
         StopWatchdogProcess(killIfRunning: false);
@@ -98,6 +119,7 @@ public partial class App : Application
         MediaFoundationLifecycle.ForceShutdown();
         TrayIcon?.Dispose();
         _singleInstance?.Dispose();
+        SipLog?.Dispose();
         base.OnExit(e);
     }
 
@@ -114,6 +136,7 @@ public partial class App : Application
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
+        SipLog?.Error(SipLogTag.Crash, "UnhandledDispatcherException", e.Exception, "Unhandled WPF dispatcher exception.");
         _crashReportService?.HandleException(e.Exception, "UI thread", isTerminating: false);
         e.Handled = true;
 
@@ -134,12 +157,14 @@ public partial class App : Application
     {
         if (e.ExceptionObject is Exception ex)
         {
+            SipLog?.Error(SipLogTag.Crash, "UnhandledDomainException", ex, $"Unhandled AppDomain exception (terminating={e.IsTerminating}).");
             _crashReportService?.HandleException(ex, "AppDomain", e.IsTerminating);
         }
     }
 
     private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
     {
+        SipLog?.Error(SipLogTag.Crash, "UnobservedTaskException", e.Exception, "Unobserved task exception.");
         _crashReportService?.HandleException(e.Exception, "Task", isTerminating: false);
         e.SetObserved();
     }
@@ -211,6 +236,11 @@ public partial class App : Application
                 UseShellExecute = false,
                 CreateNoWindow = true
             });
+            if (_watchdogProcess is not null)
+            {
+                _watchdogProcess.EnableRaisingEvents = true;
+                _watchdogProcess.Exited += OnWatchdogProcessExited;
+            }
         }
         catch (Exception ex)
         {
@@ -224,6 +254,10 @@ public partial class App : Application
             state: null,
             dueTime: WatchdogHeartbeatInterval,
             period: WatchdogHeartbeatInterval);
+        SipLog.Info(
+            SipLogTag.Watchdog,
+            "WatchdogStart",
+            $"Watchdog started (pid {_watchdogProcess?.Id}, parent {pid}).");
     }
 
     private void OnWatchdogHeartbeat(object? state)
@@ -233,11 +267,30 @@ public partial class App : Application
             return;
         }
 
+        var scheduledUtc = DateTime.UtcNow;
         Dispatcher.BeginInvoke(() =>
         {
             if (_isExiting)
             {
                 return;
+            }
+
+            var delay = DateTime.UtcNow - scheduledUtc;
+            if (delay >= TimeSpan.FromSeconds(3))
+            {
+                _uiFrozen = true;
+                SipLog.Warn(
+                    SipLogTag.Hang,
+                    "UiFreeze",
+                    $"UI thread not responding for {delay.TotalSeconds:F1}s.");
+            }
+            else if (_uiFrozen)
+            {
+                _uiFrozen = false;
+                SipLog.Info(
+                    SipLogTag.Hang,
+                    "UiRecovered",
+                    $"UI thread recovered (queue delay {delay.TotalSeconds:F1}s).");
             }
 
             try
@@ -249,6 +302,38 @@ public partial class App : Application
                 // Best-effort pulse.
             }
         });
+    }
+
+    private static void TryWriteBootstrapLog(string eventName, Exception exception)
+    {
+        try
+        {
+            var folder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CallAnalog",
+                "Logs");
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, $"softphone-{DateTime.Now:yyyy-MM-dd}.log");
+            File.AppendAllText(
+                path,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [ERROR] [STARTUP] [{eventName}] {exception}{Environment.NewLine}");
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnWatchdogProcessExited(object? sender, EventArgs e)
+    {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        SipLog.Warn(
+            SipLogTag.Watchdog,
+            "WatchdogRestart",
+            "Watchdog process exited unexpectedly while the app is still running.");
     }
 
     private void SignalWatchdogStopping()

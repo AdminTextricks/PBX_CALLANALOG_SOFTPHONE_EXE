@@ -100,7 +100,11 @@ public partial class MainWindow : Window
         _sipService.IncomingCallRejectedWhileBusy += OnIncomingCallRejectedWhileBusy;
         App.TrayIcon.IncomingCallNotificationAction += OnIncomingCallNotificationAction;
         _sipService.CallStateChanged += (_, state) =>
-            RunOnUiThread(() => UpdateActiveCallUi(state));
+            RunOnUiThread(() =>
+            {
+                LogCallState(state);
+                UpdateActiveCallUi(state);
+            });
         _sipService.RecordingStateChanged += (_, isRecording) =>
             RunOnUiThread(() => CallSessionView.UpdateRecordingState(isRecording));
 
@@ -508,6 +512,7 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _sipLog.Info(SipLogTag.Window, "ApplicationClosed", "Main window closing.");
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
         _globalHotkeys?.Dispose();
         _globalHotkeys = null;
@@ -534,6 +539,11 @@ public partial class MainWindow : Window
 
     private void OnCallEnded(object? sender, CallEndedEventArgs e)
     {
+        var direction = e.IsOutbound ? "outbound" : "inbound";
+        _sipLog.Info(
+            SipLogTag.Media,
+            "CallEnded",
+            $"Call hangup / ended. Direction={direction} Duration={e.DurationSeconds}s Connected={e.WasConnected} Remote={e.RemoteParty}");
         Dispatcher.InvokeAsync(() => SyncLiveCallLists(e));
 
         if (!e.WasConnected)
@@ -626,6 +636,10 @@ public partial class MainWindow : Window
 
             var callInfo = EnrichIncomingCall(e);
             IncomingCallLog.Marker("UI_START", "main-window");
+            _sipLog.Info(
+                SipLogTag.Inbound,
+                "IncomingCallReceived",
+                $"Incoming call received from {callInfo.CallerNumber}.");
             _wrapUpCts?.Cancel();
             DismissActiveShellPanel();
 
@@ -732,9 +746,38 @@ public partial class MainWindow : Window
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
+        var eventName = WindowState switch
+        {
+            WindowState.Minimized => "ApplicationMinimized",
+            WindowState.Maximized => "ApplicationMaximized",
+            _ => "ApplicationRestored"
+        };
+        _sipLog.Info(SipLogTag.Window, eventName, $"Window state is {WindowState}.");
+
         if (WindowState != WindowState.Minimized)
         {
             HideIncomingCallPopup();
+        }
+    }
+
+    private void LogCallState(CallState state)
+    {
+        switch (state)
+        {
+            case CallState.Incoming:
+                _sipLog.Info(SipLogTag.Inbound, "IncomingCallRinging", "Incoming call ringing.");
+                break;
+            case CallState.Outgoing:
+                _sipLog.Info(SipLogTag.Outbound, "OutgoingCallRinging", "Outgoing call ringing.");
+                break;
+            case CallState.InCall:
+                _sipLog.Info(SipLogTag.Media, "CallAnswered", "Call answered / in call.");
+                break;
+            case CallState.Idle:
+                break;
+            default:
+                _sipLog.Info(SipLogTag.Media, "CallStateChanged", $"Call state is {state}.");
+                break;
         }
     }
 
@@ -1171,7 +1214,7 @@ public partial class MainWindow : Window
                     skipPreRegisterCleanup: false,
                     skipApiLogin: true,
                     loginToken);
-                _sipLog.Info(SipLogTag.Login, "Sign-in completed successfully.");
+                _sipLog.Info(SipLogTag.Login, "LoginSuccess", "Sign-in completed successfully.");
                 _sipLog.EndSection(isAutoLogin ? "AUTO LOGIN" : "LOGIN");
                 return;
             }
@@ -1187,7 +1230,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _sipLog.Info(SipLogTag.Login, "Extension login API succeeded.");
+            _sipLog.Info(SipLogTag.Login, "LoginSuccess", "Extension login API succeeded.");
 
             SetLoginStep("Resolving carrier...");
             UpdateSplashStep("Resolving SIP carrier...");
@@ -1212,7 +1255,7 @@ public partial class MainWindow : Window
                 skipApiLogin: false,
                 loginToken);
 
-            _sipLog.Info(SipLogTag.Login, "Sign-in completed successfully.");
+            _sipLog.Info(SipLogTag.Login, "LoginSuccess", "Sign-in completed successfully.");
             _sipLog.EndSection(isAutoLogin ? "AUTO LOGIN" : "LOGIN");
         }
         catch (OperationCanceledException)
@@ -1271,6 +1314,10 @@ public partial class MainWindow : Window
         var detail = string.IsNullOrWhiteSpace(result.Explanation)
             ? result.Message
             : result.Explanation;
+        _sipLog.Error(
+            SipLogTag.Login,
+            "LoginFailure",
+            $"Extension login API failed: {detail} (code {result.Code})");
         _sipLog.CustomerError(
             SipLogTag.Login,
             $"Extension login API failed: {detail} (code {result.Code})",

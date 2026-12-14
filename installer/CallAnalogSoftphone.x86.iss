@@ -44,8 +44,8 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
-ArchitecturesAllowed=x86compatible
-MinVersion=6.1
+ArchitecturesAllowed=x86
+MinVersion=6.1sp1
 
 OutputDir=output
 OutputBaseFilename=CallAnalog-{#MyAppVersion}-32bit
@@ -85,3 +85,50 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function IsSupportedClientOs: Boolean;
+var
+  WinVer: TWindowsVersion;
+begin
+  GetWindowsVersionEx(WinVer);
+  if not WinVer.NTPlatform then
+  begin
+    Result := False;
+    Exit;
+  end;
+  if (WinVer.Major = 6) and (WinVer.Minor = 1) then
+  begin
+    Result := (WinVer.ServicePackMajor >= 1) and (WinVer.Build >= 7601);
+    Exit;
+  end;
+  if (WinVer.Major = 6) and (WinVer.Minor >= 2) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Result := WinVer.Major >= 10;
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := False;
+
+  if IsWin64 then
+  begin
+    MsgBox('This installer is for 32-bit Windows only.'#13#10 +
+      'Use the 64-bit CallAnalog Softphone installer on 64-bit Windows.',
+      mbError, MB_OK);
+    Exit;
+  end;
+
+  if not IsSupportedClientOs then
+  begin
+    MsgBox('This installer supports 32-bit Windows 7 SP1, Windows 8 / 8.1, Windows 10, and Windows 11.'#13#10 +
+      'Windows 7 requires Service Pack 1.',
+      mbError, MB_OK);
+    Exit;
+  end;
+
+  Result := True;
+end;

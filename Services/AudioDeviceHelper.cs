@@ -283,7 +283,11 @@ internal static class AudioDeviceHelper
             }
             catch (Exception ex)
             {
-                App.SipLog.Error($"Failed to open audio device '{match.FriendlyName}': {ex.Message}");
+                App.SipLog.Error(
+                    SipLogTag.Audio,
+                    "AudioDeviceError",
+                    ex,
+                    $"Failed to open audio device '{match.FriendlyName}'.");
             }
         }
 

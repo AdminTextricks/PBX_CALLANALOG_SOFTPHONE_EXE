@@ -20,6 +20,7 @@ internal static class Program
             return 1;
         }
 
+        AppLog.Write("INFO", "WatchdogStart", $"Watchdog started for pid {pid}.");
         EventWaitHandle? heartbeat = null;
         EventWaitHandle? stopping = null;
         Process? parent = null;
@@ -73,6 +74,7 @@ internal static class Program
 
                 if (signaled == 1)
                 {
+                    AppLog.Write("INFO", "WatchdogStop", "Watchdog stopping (parent signaled).");
                     return 0;
                 }
 
@@ -112,6 +114,7 @@ internal static class Program
                         return 0;
                     }
 
+                    AppLog.Write("WARN", "UiFreeze", $"No dispatcher heartbeat for {HeartbeatTimeoutMs / 1000} seconds.");
                     WriteHangDump(pid);
                     return 0;
                 }
@@ -236,6 +239,28 @@ internal static class Program
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CallAnalog",
             "crashes");
+
+    private static class AppLog
+    {
+        public static void Write(string level, string eventName, string message)
+        {
+            try
+            {
+                var folder = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "CallAnalog",
+                    "Logs");
+                Directory.CreateDirectory(folder);
+                var path = Path.Combine(folder, $"softphone-{DateTime.Now:yyyy-MM-dd}.log");
+                File.AppendAllText(
+                    path,
+                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] [WATCHDOG] [{eventName}] {message}{Environment.NewLine}");
+            }
+            catch
+            {
+            }
+        }
+    }
 
     private const uint ProcessVmRead = 0x0010;
     private const uint ProcessDupHandle = 0x0040;

@@ -32,7 +32,7 @@ public sealed class UserSettingsService
             "CallAnalog");
         Directory.CreateDirectory(directory);
         _settingsPath = Path.Combine(directory, "user-settings.json");
-        _logsFolderPath = Path.Combine(directory, "logs");
+        _logsFolderPath = Path.Combine(directory, "Logs");
         Directory.CreateDirectory(_logsFolderPath);
         _credentials = new CredentialProtectionService(directory);
 
@@ -45,7 +45,7 @@ public sealed class UserSettingsService
     {
         Directory.CreateDirectory(settingsDirectory);
         _settingsPath = Path.Combine(settingsDirectory, "user-settings.json");
-        _logsFolderPath = Path.Combine(settingsDirectory, "logs");
+        _logsFolderPath = Path.Combine(settingsDirectory, "Logs");
         Directory.CreateDirectory(_logsFolderPath);
         _credentials = new CredentialProtectionService(settingsDirectory);
 

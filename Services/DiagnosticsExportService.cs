@@ -93,7 +93,7 @@ public sealed class DiagnosticsExportService
         var logPath = _log.LogFilePath;
         if (!File.Exists(logPath))
         {
-            AddTextEntry(archive, entryName, "(no sip.log found — open Settings → Open SIP Log after using the app)");
+            AddTextEntry(archive, entryName, "(no daily log found — open Settings → Open SIP Log after using the app)");
             return;
         }
 

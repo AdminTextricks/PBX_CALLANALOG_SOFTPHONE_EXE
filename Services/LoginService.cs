@@ -1,5 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using CallAnalog.Softphone.Models;
@@ -51,6 +54,7 @@ public sealed class LoginService
             secret = password
         });
 
+        var started = Stopwatch.StartNew();
         try
         {
             using var content = new StringContent(payload, Encoding.UTF8, "application/json");
@@ -66,18 +70,77 @@ public sealed class LoginService
 
             return ParseResponse(extension, response.StatusCode, responseText);
         }
-        catch (TaskCanceledException)
+        catch (TaskCanceledException ex)
         {
+            LogLoginTransportFailure("LoginTimeout", ex, started.Elapsed, resultCode: 408, httpStatus: null);
             return Failure(extension, 408, "Request timed out");
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex)
         {
+            LogLoginTransportFailure("LoginUnreachable", ex, started.Elapsed, resultCode: -1, ex.StatusCode);
             return Failure(extension, -1, "Unable to connect to CallAnalog server");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            LogLoginTransportFailure("LoginUnexpectedError", ex, started.Elapsed, resultCode: -2, httpStatus: null);
             return Failure(extension, -2, "Unexpected error during login");
         }
+    }
+
+    private void LogLoginTransportFailure(
+        string eventName,
+        Exception exception,
+        TimeSpan duration,
+        int resultCode,
+        HttpStatusCode? httpStatus)
+    {
+        App.SipLog.Error(
+            SipLogTag.Login,
+            eventName,
+            exception,
+            $"POST {_loginUrl} failed. ResultCode={resultCode} DurationMs={duration.TotalMilliseconds:F0} " +
+            $"HttpStatus={(httpStatus is { } status ? ((int)status).ToString() : "none")} " +
+            $"Category={ClassifyTransportFailure(exception)}");
+    }
+
+    private static string ClassifyTransportFailure(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AuthenticationException)
+            {
+                return "tls-authentication";
+            }
+
+            if (current is HttpRequestException http && http.StatusCode is not null)
+            {
+                return "http-status";
+            }
+
+            if (current is SocketException socket)
+            {
+                return socket.SocketErrorCode switch
+                {
+                    SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain => "dns",
+                    SocketError.TimedOut => "connect-timeout",
+                    SocketError.ConnectionRefused => "connection-refused",
+                    SocketError.NetworkUnreachable or SocketError.HostUnreachable => "network-unreachable",
+                    _ => $"socket-{socket.SocketErrorCode}"
+                };
+            }
+
+            var typeName = current.GetType().FullName ?? current.GetType().Name;
+            if (typeName.Contains("Ssl", StringComparison.OrdinalIgnoreCase)
+                || typeName.Contains("Authentication", StringComparison.OrdinalIgnoreCase)
+                || (current.Message?.Contains("SSL", StringComparison.OrdinalIgnoreCase) ?? false)
+                || (current.Message?.Contains("TLS", StringComparison.OrdinalIgnoreCase) ?? false)
+                || (current.Message?.Contains("certificate", StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                return "tls-protocol";
+            }
+        }
+
+        return exception.GetType().Name;
     }
 
     private static LoginResult ParseResponse(string extension, HttpStatusCode httpStatus, string responseText)

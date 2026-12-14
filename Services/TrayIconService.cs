@@ -83,6 +83,7 @@ public sealed class TrayIconService : IDisposable
 
         _mainWindow.ShowInTaskbar = false;
         _mainWindow.Hide();
+        App.SipLog.Info(SipLogTag.Window, "MovedToTray", "Application moved to system tray.");
     }
 
     public void ShowMainWindow()
@@ -96,6 +97,7 @@ public sealed class TrayIconService : IDisposable
         _mainWindow.Show();
         _mainWindow.WindowState = WindowState.Normal;
         _mainWindow.Activate();
+        App.SipLog.Info(SipLogTag.Window, "ApplicationRestored", "Application restored from system tray.");
     }
 
     public void ShowIncomingNotification(

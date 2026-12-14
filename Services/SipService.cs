@@ -268,7 +268,7 @@ public sealed class SipService : IDisposable
                     SetRegistrationState(SipRegistrationState.Registered);
                     PersistRegistrationAuthCache();
                     RememberStickyPbxIpOnSuccess(config);
-                    _log.Info(SipLogTag.Register, $"Registered extension {config.Extension} ({response.StatusCode}) — line is online.");
+                    _log.Info(SipLogTag.Register, "SipRegistrationSuccess", $"Registered extension {config.Extension} ({response.StatusCode}) — line is online.");
                     _log.EndSection("SIP REGISTER");
                     _settingsService.SaveCachedPublicIp();
                     StartKeepAlive();
@@ -302,7 +302,7 @@ public sealed class SipService : IDisposable
                         return;
                     }
 
-                    _log.Error(SipLogTag.Register, $"Registration lost: {detail}");
+                    _log.Error(SipLogTag.Register, "SipRegistrationFailure", $"Registration lost: {detail}");
                     InvalidateStickyPbxIpOnFailure(config);
                     ScheduleRegistrationReconnect(detail);
                 };
@@ -511,7 +511,7 @@ public sealed class SipService : IDisposable
 
         var destination = BuildDestinationUri(number);
         _log.BeginSection("OUTBOUND CALL");
-        _log.Info(SipLogTag.Outbound, $"Placing call to {destination}");
+        _log.Info(SipLogTag.Outbound, "OutgoingCallInitiated", $"Placing call to {destination}");
 
         _remoteParty = number;
         _isOutboundCall = true;
@@ -564,7 +564,7 @@ public sealed class SipService : IDisposable
             _activeCallId = SipCallIdHelper.Normalize(userAgent.Dialogue?.CallId) ?? _activeCallId;
             ApplyCallAudioLevels();
             await EnsurePlaybackReadyAsync();
-            _log.Info(SipLogTag.Outbound, $"Call connected to {number}");
+            _log.Info(SipLogTag.Outbound, "OutgoingCallAnswered", $"Call connected to {number}");
             _log.EndSection("OUTBOUND CALL");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -653,7 +653,7 @@ public sealed class SipService : IDisposable
                     throw new InvalidOperationException("No incoming call to decline.");
                 }
 
-                _log.Info(SipLogTag.Inbound, $"Declining call from {_remoteParty}");
+                _log.Info(SipLogTag.Inbound, "IncomingCallRejected", $"Declining call from {_remoteParty}");
                 _suppressMissedCallBadge = true;
                 if (_pendingIncomingUas is not null)
                 {
@@ -685,7 +685,7 @@ public sealed class SipService : IDisposable
 
             shouldHangup = IsActiveCallStateForNetworkHangup(CallState);
 
-            _log.Warn(SipLogTag.Network, "Network connection lost — SIP line will attempt to reconnect.");
+            _log.Warn(SipLogTag.Network, "ServerDisconnected", "Network connection lost — SIP line will attempt to reconnect.");
             _log.CustomerError(
                 SipLogTag.Network,
                 "Internet or LAN connectivity was lost.",
@@ -709,7 +709,7 @@ public sealed class SipService : IDisposable
                 return;
             }
 
-            _log.Info(SipLogTag.Network, "Network connection restored — attempting SIP re-registration.");
+            _log.Info(SipLogTag.Network, "ServerConnected", "Network connection restored — attempting SIP re-registration.");
             if (RegistrationState is SipRegistrationState.Reconnecting
                 or SipRegistrationState.Failed
                 or SipRegistrationState.Registered)
@@ -1545,7 +1545,7 @@ public sealed class SipService : IDisposable
 
         var statusCode = (int)(response?.Status ?? SIPResponseStatusCodesEnum.InternalServerError);
         var message = SipFailureMessageHelper.FormatFailureMessage(errorMessage, response);
-        _log.Info(SipLogTag.Outbound, $"Outbound call failed: {message} ({statusCode})");
+        _log.Info(SipLogTag.Outbound, "OutgoingCallFailed", $"Outbound call failed: {message} ({statusCode})");
         _outboundCallCompletion?.TrySetResult(new OutboundCallOutcome(false, message, statusCode));
         lock (_sync)
         {
@@ -1865,7 +1865,7 @@ public sealed class SipService : IDisposable
         catch (Exception ex)
         {
             _keepAliveSendFailures++;
-            _log.Error($"Keep-alive failed: {ex.Message}");
+            _log.Error(SipLogTag.Network, "SipConnectionError", $"Keep-alive failed: {ex.Message}");
             if (RegistrationTimingHelper.ShouldScheduleReconnectAfterKeepAliveFailures(_keepAliveSendFailures))
             {
                 _keepAliveSendFailures = 0;
@@ -2091,7 +2091,7 @@ public sealed class SipService : IDisposable
         }
 
         _log.BeginSection("INCOMING CALL");
-        _log.Info(SipLogTag.Inbound, $"Incoming call from {callerName ?? callerNumber}");
+        _log.Info(SipLogTag.Inbound, "IncomingCallReceived", $"Incoming call from {callerName ?? callerNumber}");
         IncomingCallLog.Marker("INVITE_RECEIVED", callerName ?? callerNumber);
         IncomingCall?.Invoke(this, new IncomingCallEventArgs(callerNumber, callerName, isQueueCall));
     }
@@ -3317,7 +3317,7 @@ public sealed class SipService : IDisposable
 
     private void LogRegistrationFailure(ProvisionConfig config, string detail)
     {
-        _log.Error(SipLogTag.Register, $"Registration failed: {detail}");
+        _log.Error(SipLogTag.Register, "SipRegistrationFailure", $"Registration failed: {detail}");
         if (detail.Contains("timed out", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("timeout", StringComparison.OrdinalIgnoreCase))
         {

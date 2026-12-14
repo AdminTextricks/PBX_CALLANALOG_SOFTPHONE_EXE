@@ -44,7 +44,11 @@ public sealed class CrashReportService
         try
         {
             var reportPath = WriteReport(exception, source, isTerminating);
-            _log.Error($"Crash captured ({source}, terminating={isTerminating}): {exception.Message}");
+            _log.Error(
+                SipLogTag.Crash,
+                "ApplicationCrash",
+                exception,
+                $"Crash captured ({source}, terminating={isTerminating}).");
 
             if (_settingsService.Settings.SendCrashReport)
             {
