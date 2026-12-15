@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using CallAnalog.Softphone.Models;
@@ -25,7 +26,14 @@ public sealed class PbxApiClient : IDisposable
         _pageSize = configuration.GetValue("PbxApi:PageSize", 25);
         var timeoutSeconds = configuration.GetValue("PbxApi:TimeoutSeconds", 30);
 
-        _httpClient = new HttpClient
+        var handler = new SocketsHttpHandler
+        {
+            SslOptions =
+            {
+                EnabledSslProtocols = SslProtocols.Tls12
+            }
+        };
+        _httpClient = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(timeoutSeconds)
         };

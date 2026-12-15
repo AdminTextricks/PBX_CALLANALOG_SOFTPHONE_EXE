@@ -22,7 +22,14 @@ public sealed class LoginService
         var timeoutSeconds = configuration.GetValue("PbxApi:TimeoutSeconds", 30);
 
         _loginUrl = $"{baseUrl}{(loginPath.StartsWith('/') ? loginPath : $"/{loginPath}")}";
-        _httpClient = new HttpClient
+        var handler = new SocketsHttpHandler
+        {
+            SslOptions =
+            {
+                EnabledSslProtocols = SslProtocols.Tls12
+            }
+        };
+        _httpClient = new HttpClient(handler)
         {
             Timeout = TimeSpan.FromSeconds(timeoutSeconds)
         };

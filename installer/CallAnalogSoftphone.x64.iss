@@ -90,6 +90,21 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  Tls12ClientKey =
+    'SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.2\Client';
+  Tls12BackupKey = 'Software\CallAnalog\SoftphoneX64Tls12';
+  Tls12EnabledName = 'Enabled';
+  Tls12DisabledByDefaultName = 'DisabledByDefault';
+  BackupPresentName = 'BackupPresent';
+  BackupKeyExistedName = 'KeyExisted';
+  BackupEnabledExistedName = 'EnabledExisted';
+  BackupEnabledValueName = 'EnabledOriginal';
+  BackupDisabledExistedName = 'DisabledByDefaultExisted';
+  BackupDisabledValueName = 'DisabledByDefaultOriginal';
+  AppliedEnabledName = 'AppliedEnabled';
+  AppliedDisabledName = 'AppliedDisabledByDefault';
+
 function IsWindows7Sp1X64: Boolean;
 var
   WinVer: TWindowsVersion;
@@ -117,4 +132,205 @@ begin
   end;
 
   Result := True;
+end;
+
+function BackupDwordValue(
+  const SourceKey, ValueName, ExistedName, OriginalName: string): Boolean;
+var
+  Value: Cardinal;
+begin
+  Result := False;
+  if RegQueryDWordValue(HKLM64, SourceKey, ValueName, Value) then
+  begin
+    if not RegWriteDWordValue(HKLM64, Tls12BackupKey, ExistedName, 1) then
+      Exit;
+    if not RegWriteDWordValue(HKLM64, Tls12BackupKey, OriginalName, Value) then
+      Exit;
+    Log(Format('TLS 1.2 Client %s original DWORD=%d', [ValueName, Value]));
+  end
+  else
+  begin
+    if not RegWriteDWordValue(HKLM64, Tls12BackupKey, ExistedName, 0) then
+      Exit;
+    Log(Format('TLS 1.2 Client %s did not exist before install', [ValueName]));
+  end;
+  Result := True;
+end;
+
+function SaveTls12OriginalState: Boolean;
+begin
+  Result := False;
+  if RegKeyExists(HKLM64, Tls12ClientKey) then
+  begin
+    if not RegWriteDWordValue(HKLM64, Tls12BackupKey, BackupKeyExistedName, 1) then
+      Exit;
+  end
+  else if not RegWriteDWordValue(HKLM64, Tls12BackupKey, BackupKeyExistedName, 0) then
+    Exit;
+
+  if not BackupDwordValue(Tls12ClientKey, Tls12EnabledName,
+       BackupEnabledExistedName, BackupEnabledValueName) then
+    Exit;
+  if not BackupDwordValue(Tls12ClientKey, Tls12DisabledByDefaultName,
+       BackupDisabledExistedName, BackupDisabledValueName) then
+    Exit;
+  if not RegWriteDWordValue(HKLM64, Tls12BackupKey, BackupPresentName, 1) then
+    Exit;
+  Result := True;
+end;
+
+function WriteAndVerifyDword(const ValueName: string; Expected: Cardinal): Boolean;
+var
+  Actual: Cardinal;
+begin
+  Result := False;
+  if not RegWriteDWordValue(HKLM64, Tls12ClientKey, ValueName, Expected) then
+  begin
+    Log(Format('Failed to write TLS 1.2 Client %s', [ValueName]));
+    Exit;
+  end;
+  if not RegQueryDWordValue(HKLM64, Tls12ClientKey, ValueName, Actual) then
+  begin
+    Log(Format('Failed to read back TLS 1.2 Client %s', [ValueName]));
+    Exit;
+  end;
+  if Actual <> Expected then
+  begin
+    Log(Format('TLS 1.2 Client %s read back %d, expected %d', [ValueName, Actual, Expected]));
+    Exit;
+  end;
+  Result := True;
+end;
+
+function ConfigureTls12Client: string;
+begin
+  Result := '';
+  if not SaveTls12OriginalState then
+  begin
+    Result := 'Could not save the original TLS 1.2 Schannel Client registry values. Setup did not change TLS settings.';
+    Exit;
+  end;
+
+  if not WriteAndVerifyDword(Tls12EnabledName, 1) then
+  begin
+    Result := 'Could not enable TLS 1.2 for Schannel Client (Enabled=1). Setup did not complete TLS configuration.';
+    Exit;
+  end;
+  if not WriteAndVerifyDword(Tls12DisabledByDefaultName, 0) then
+  begin
+    Result := 'Could not enable TLS 1.2 for Schannel Client (DisabledByDefault=0). Setup did not complete TLS configuration.';
+    Exit;
+  end;
+
+  if not RegWriteDWordValue(HKLM64, Tls12BackupKey, AppliedEnabledName, 1) then
+  begin
+    Result := 'TLS 1.2 was written, but Setup could not record the applied Enabled value.';
+    Exit;
+  end;
+  if not RegWriteDWordValue(HKLM64, Tls12BackupKey, AppliedDisabledName, 0) then
+  begin
+    Result := 'TLS 1.2 was written, but Setup could not record the applied DisabledByDefault value.';
+    Exit;
+  end;
+
+  Log('TLS 1.2 Schannel Client configured: Enabled=1, DisabledByDefault=0. No reboot requested.');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): string;
+begin
+  NeedsRestart := False;
+  Result := '';
+  { Installer is already Windows 7 SP1 x64-only; still gate so Win10/11 TLS is never touched. }
+  if not IsWindows7Sp1X64 then
+    Exit;
+  Result := ConfigureTls12Client;
+end;
+
+function CurrentMatchesApplied(const ValueName, AppliedName: string): Boolean;
+var
+  Current, Applied: Cardinal;
+begin
+  Result := False;
+  if not RegQueryDWordValue(HKLM64, Tls12ClientKey, ValueName, Current) then
+    Exit;
+  if not RegQueryDWordValue(HKLM64, Tls12BackupKey, AppliedName, Applied) then
+    Exit;
+  Result := Current = Applied;
+end;
+
+procedure RestoreDwordValue(
+  const ValueName, ExistedName, OriginalName, AppliedName: string);
+var
+  Existed, Original: Cardinal;
+begin
+  if not CurrentMatchesApplied(ValueName, AppliedName) then
+  begin
+    Log(Format('Leaving TLS 1.2 Client %s unchanged; it no longer matches the CallAnalog-installed value.', [ValueName]));
+    Exit;
+  end;
+
+  if not RegQueryDWordValue(HKLM64, Tls12BackupKey, ExistedName, Existed) then
+  begin
+    Log(Format('No backup existed-flag for TLS 1.2 Client %s; leaving value in place.', [ValueName]));
+    Exit;
+  end;
+
+  if Existed = 1 then
+  begin
+    if not RegQueryDWordValue(HKLM64, Tls12BackupKey, OriginalName, Original) then
+    begin
+      Log(Format('Backup original for TLS 1.2 Client %s is missing; leaving current value.', [ValueName]));
+      Exit;
+    end;
+    if RegWriteDWordValue(HKLM64, Tls12ClientKey, ValueName, Original) then
+      Log(Format('Restored TLS 1.2 Client %s to original DWORD=%d', [ValueName, Original]))
+    else
+      Log(Format('Failed to restore TLS 1.2 Client %s', [ValueName]));
+  end
+  else
+  begin
+    if RegDeleteValue(HKLM64, Tls12ClientKey, ValueName) then
+      Log(Format('Removed TLS 1.2 Client %s created by CallAnalog (it did not exist before install).', [ValueName]))
+    else
+      Log(Format('Failed to remove TLS 1.2 Client %s created by CallAnalog.', [ValueName]));
+  end;
+end;
+
+procedure RestoreTls12Client;
+var
+  BackupPresent, KeyExisted: Cardinal;
+begin
+  if not IsWin64 then
+    Exit;
+  if not RegQueryDWordValue(HKLM64, Tls12BackupKey, BackupPresentName, BackupPresent) then
+    Exit;
+  if BackupPresent <> 1 then
+    Exit;
+
+  RestoreDwordValue(Tls12EnabledName, BackupEnabledExistedName,
+    BackupEnabledValueName, AppliedEnabledName);
+  RestoreDwordValue(Tls12DisabledByDefaultName, BackupDisabledExistedName,
+    BackupDisabledValueName, AppliedDisabledName);
+
+  if RegQueryDWordValue(HKLM64, Tls12BackupKey, BackupKeyExistedName, KeyExisted)
+     and (KeyExisted = 0) then
+  begin
+    { Only remove the Client key if CallAnalog created it and both values are gone. }
+    if (not RegValueExists(HKLM64, Tls12ClientKey, Tls12EnabledName)) and
+       (not RegValueExists(HKLM64, Tls12ClientKey, Tls12DisabledByDefaultName)) then
+    begin
+      if RegDeleteKeyIncludingSubkeys(HKLM64, Tls12ClientKey) then
+        Log('Removed TLS 1.2 Client key created by CallAnalog.')
+      else
+        Log('Left TLS 1.2 Client key in place (could not delete or it still has other values).');
+    end;
+  end;
+
+  RegDeleteKeyIncludingSubkeys(HKLM64, Tls12BackupKey);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RestoreTls12Client;
 end;
